@@ -1,9 +1,11 @@
+import { memo } from "react";
+
 interface StoryBridgeProps {
   className?: string;
   quote: string;
 }
 
-export function StoryBridge({
+function StoryBridgeView({
   quote,
   className = "relative min-h-[85svh]",
 }: StoryBridgeProps) {
@@ -18,3 +20,6 @@ export function StoryBridge({
     </section>
   );
 }
+
+// Static copy: skip re-rendering on every scroll frame of the experience
+export const StoryBridge = memo(StoryBridgeView);

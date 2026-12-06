@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import { buttonVariants } from "@/components/ui/button";
 
@@ -5,7 +6,7 @@ interface IntroSectionProps {
   className?: string;
 }
 
-export function IntroSection({ className }: IntroSectionProps) {
+function IntroSectionView({ className }: IntroSectionProps) {
   return (
     <section aria-label="Introduzione" className={className}>
       <div className="offtime-container relative z-10 flex min-h-svh flex-col justify-start pt-24 pb-16 sm:justify-center sm:py-0">
@@ -68,3 +69,6 @@ export function IntroSection({ className }: IntroSectionProps) {
     </section>
   );
 }
+
+// Static copy: skip re-rendering on every scroll frame of the experience
+export const IntroSection = memo(IntroSectionView);

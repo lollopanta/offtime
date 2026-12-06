@@ -4,6 +4,7 @@ import {
   faWhatsapp,
 } from "@fortawesome/free-brands-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { Suspense } from "react";
 import { Link, Outlet } from "react-router-dom";
 
 import { SiteHeader } from "@/components/offtime/site-header";
@@ -26,7 +27,10 @@ export function StorefrontShell() {
         Vai al contenuto
       </a>
       <SiteHeader cartCount={count} />
-      <Outlet />
+      {/* min height keeps the footer from jumping up while a page chunk loads */}
+      <Suspense fallback={<div className="min-h-svh" />}>
+        <Outlet />
+      </Suspense>
       <footer className="border-border border-t bg-surface-1">
         <div className="offtime-container grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr]">
           <div className="min-w-0">

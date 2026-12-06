@@ -1,7 +1,8 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import { buttonVariants } from "@/components/ui/button";
 
-export function FinalCtaSection({ className }: { className?: string }) {
+function FinalCtaSectionView({ className }: { className?: string }) {
   return (
     <section aria-label="Come funziona" className={className} id="cta">
       <div className="offtime-container relative z-10 flex min-h-svh flex-col justify-center py-16">
@@ -73,3 +74,6 @@ export function FinalCtaSection({ className }: { className?: string }) {
     </section>
   );
 }
+
+// Static copy: skip re-rendering on every scroll frame of the experience
+export const FinalCtaSection = memo(FinalCtaSectionView);

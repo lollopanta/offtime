@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 interface ChapterSectionProps {
   className?: string;
   eyebrow: string;
@@ -7,7 +9,7 @@ interface ChapterSectionProps {
   title: string;
 }
 
-export function ChapterSection({
+function ChapterSectionView({
   eyebrow,
   title,
   subtitle,
@@ -50,3 +52,6 @@ export function ChapterSection({
     </section>
   );
 }
+
+// Static copy: skip re-rendering on every scroll frame of the experience
+export const ChapterSection = memo(ChapterSectionView);

@@ -1,13 +1,13 @@
-import { Environment } from "@react-three/drei";
+import { Environment, Preload, useGLTF, useTexture } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Suspense, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import { ACESFilmicToneMapping, Color, MathUtils } from "three";
 import type { Chapter } from "../sell-cards-data";
 import { chapters, SCROLL_SECTIONS } from "../sell-cards-data";
 import { CollectibleSlab } from "./collectible-slab";
 
 interface SellCardsCanvasProps {
-  onCreated: () => void;
+  onReady: () => void;
   progress: number;
   reducedMotion: boolean;
 }
@@ -133,98 +133,6 @@ function getTransitionBaseY(profile: ViewportProfile): number {
   return -0.14;
 }
 
-function computeIntroTransforms(
-  introProgress: number,
-  profile: ViewportProfile,
-  baseScale: number
-) {
-  const isMobile = profile === "mobile";
-  const targetX = getChapterBaseX(0, profile);
-  const introEase = introProgress * introProgress;
-  const x = isMobile ? 0 : MathUtils.lerp(0, targetX, introEase);
-  const targetY = isMobile ? -0.22 : getBaseY(profile);
-  const startY = isMobile ? -0.1 : -0.08;
-  const y = MathUtils.lerp(startY, targetY, introEase);
-  const rotY = MathUtils.lerp(0.2, 0.06, introEase);
-  return {
-    position: [x, y, 0] as [number, number, number],
-    rotationX: 0.04,
-    rotationY: rotY,
-    rotationZ: -0.015,
-    scale: baseScale,
-  };
-}
-
-function getTransitionX(
-  startX: number,
-  endX: number,
-  transitionProgress: number,
-  isMobile: boolean,
-  activeIndex: number
-): number {
-  if (isMobile) {
-    return 0;
-  }
-  const swapPoint = activeIndex === 1 ? 0.38 : 0.5;
-  if (transitionProgress < swapPoint) {
-    return MathUtils.lerp(startX, 0, transitionProgress / swapPoint);
-  }
-  return MathUtils.lerp(
-    0,
-    endX,
-    (transitionProgress - swapPoint) / (1 - swapPoint)
-  );
-}
-
-function computeTransitionTransforms(
-  activeIndex: number,
-  transitionProgress: number,
-  profile: ViewportProfile,
-  baseScale: number
-) {
-  const startX = getChapterBaseX(activeIndex, profile);
-  const nextIndex = activeIndex + 1;
-  const endX = getChapterBaseX(nextIndex, profile);
-  const isMobile = profile === "mobile";
-
-  // Seamless path: moves through center during transition
-  const x = getTransitionX(
-    startX,
-    endX,
-    transitionProgress,
-    isMobile,
-    activeIndex
-  );
-
-  const baseY = getTransitionBaseY(profile);
-  const y = baseY + Math.sin(transitionProgress * Math.PI) * 0.025;
-
-  let rotY = 0;
-  if (activeIndex === 0) {
-    rotY =
-      transitionProgress < 0.5
-        ? MathUtils.lerp(0.06, 0.25, transitionProgress * 2)
-        : MathUtils.lerp(-0.25, -0.06, (transitionProgress - 0.5) * 2);
-  } else {
-    const swapPoint = 0.38;
-    rotY =
-      transitionProgress < swapPoint
-        ? MathUtils.lerp(-0.06, -0.22, transitionProgress / swapPoint)
-        : MathUtils.lerp(
-            0.22,
-            0.04,
-            (transitionProgress - swapPoint) / (1 - swapPoint)
-          );
-  }
-  return {
-    position: [x, y, 0] as [number, number, number],
-    rotationX: 0.04,
-    rotationY: rotY,
-    rotationZ: activeIndex === 1 ? 0.015 : -0.015,
-    scale: baseScale,
-  };
-}
-
 function computeChapterHold(
   activeIndex: number,
   chapterProgress: number,
@@ -267,54 +175,129 @@ function computeChapterHold(
   };
 }
 
-function computeSlabTransforms(
-  activeIndex: number,
-  chapterProgress: number,
-  transitionProgress: number,
-  isTransitioning: boolean,
-  isCtaPhase: boolean,
-  introProgress: number,
+interface SlabPose {
+  opacity: number;
+  position: [number, number, number];
+  rotationX: number;
+  rotationY: number;
+  rotationZ: number;
+  scale: number;
+}
+
+/** Charizard fades in from here up to the start of its chapter */
+const INTRO_ENTER_START = 0.04;
+/** Edge-on to the camera, in turns: the card hand-off happens here */
+const EDGE_ON_TURNS = 0.25;
+const CHAPTER_RANGES = [
+  SCROLL_SECTIONS.charizard,
+  SCROLL_SECTIONS.gengar,
+  SCROLL_SECTIONS.luffy,
+] as const;
+const CHAPTER_TRANSITIONS = [
+  SCROLL_SECTIONS.transitionFireShadow,
+  SCROLL_SECTIONS.transitionShadowCloud,
+] as const;
+
+function segment(progress: number, from: number, to: number): number {
+  return MathUtils.clamp((progress - from) / (to - from), 0, 1);
+}
+
+/** 0 = not entered yet, 1 = resting in its chapter */
+function getEnterT(index: number, progress: number): number {
+  if (index === 0) {
+    return segment(progress, INTRO_ENTER_START, SCROLL_SECTIONS.charizard[0]);
+  }
+  const [from, to] = CHAPTER_TRANSITIONS[index - 1];
+  return segment(progress, (from + to) / 2, to);
+}
+
+/** 0 = resting in its chapter, 1 = gone (the last card never leaves) */
+function getExitT(index: number, progress: number): number {
+  const range = CHAPTER_TRANSITIONS[index];
+  if (!range) {
+    return 0;
+  }
+  const [from, to] = range;
+  return segment(progress, from, (from + to) / 2);
+}
+
+function getCtaPose(
+  rest: SlabPose,
+  progress: number,
   profile: ViewportProfile
-) {
+): SlabPose {
+  const t = Math.min(1, (progress - SCROLL_SECTIONS.cta[0]) / 0.06);
   const isMobile = profile === "mobile";
-  const isTablet = profile === "tablet";
-  const baseScale = getBaseScale(profile);
+  let targetX = 1.06;
+  if (isMobile) {
+    targetX = 0.15;
+  } else if (profile === "tablet") {
+    targetX = 0.44;
+  }
+  return {
+    opacity: isMobile ? MathUtils.lerp(1, 0.45, t) : 1,
+    position: [
+      MathUtils.lerp(rest.position[0], targetX, t),
+      isMobile ? MathUtils.lerp(rest.position[1], -0.34, t) : rest.position[1],
+      0,
+    ],
+    rotationX: 0.04,
+    rotationY: MathUtils.lerp(rest.rotationY, -0.04, t),
+    rotationZ: -0.01,
+    scale: isMobile ? rest.scale * MathUtils.lerp(1, 0.68, t) : rest.scale,
+  };
+}
 
-  if (isCtaPhase) {
-    let targetX = 1.06;
-    if (isMobile) {
-      targetX = 0.15;
-    } else if (isTablet) {
-      targetX = 0.44;
-    }
-    const chapterBaseX = getChapterBaseX(2, profile);
-    const x = isMobile
-      ? MathUtils.lerp(0, targetX, transitionProgress)
-      : MathUtils.lerp(chapterBaseX, targetX, transitionProgress);
-    const y = isMobile ? -0.34 : getBaseY(profile);
-    return {
-      position: [x, y, 0] as [number, number, number],
-      rotationX: 0.04,
-      rotationY: -0.06 + transitionProgress * 0.02,
-      rotationZ: -0.01,
-      scale: isMobile ? baseScale * 0.68 : baseScale,
-    };
+/**
+ * Pose of one card for the current scroll position. Hand-off between cards is
+ * a continuous spin: the outgoing card accelerates to edge-on at the centre,
+ * the incoming one leaves edge-on at the same speed, so the model swap is
+ * hidden by the card's own thickness.
+ */
+function computeSlabPose(
+  index: number,
+  progress: number,
+  profile: ViewportProfile,
+  reducedMotion: boolean
+): SlabPose {
+  const [chapterFrom, chapterTo] = CHAPTER_RANGES[index];
+  const hold = computeChapterHold(
+    index,
+    segment(progress, chapterFrom, chapterTo),
+    profile,
+    getBaseScale(profile)
+  );
+  const rest: SlabPose = { ...hold, opacity: 1 };
+
+  if (index === chapters.length - 1 && progress >= SCROLL_SECTIONS.cta[0]) {
+    return getCtaPose(rest, progress, profile);
   }
 
-  if (activeIndex === 0 && introProgress < 1 && !isTransitioning) {
-    return computeIntroTransforms(introProgress, profile, baseScale);
+  const enterT = getEnterT(index, progress);
+  const exitT = getExitT(index, progress);
+  const isExiting = exitT > 0;
+
+  if (reducedMotion) {
+    return { ...rest, opacity: isExiting ? 1 - exitT : enterT };
   }
 
-  if (isTransitioning) {
-    return computeTransitionTransforms(
-      activeIndex,
-      transitionProgress,
-      profile,
-      baseScale
-    );
-  }
+  // ease-in on exit, ease-out on enter: equal speed at the hand-off
+  const away = isExiting ? exitT * exitT : (1 - enterT) * (1 - enterT);
+  const edgeTurns = isExiting ? EDGE_ON_TURNS : -EDGE_ON_TURNS;
 
-  return computeChapterHold(activeIndex, chapterProgress, profile, baseScale);
+  return {
+    // fade starts early so the bridge quote in the centre stays readable
+    opacity: 1 - MathUtils.smoothstep(away, 0.3, 1),
+    position: [
+      MathUtils.lerp(rest.position[0], 0, away),
+      MathUtils.lerp(rest.position[1], getTransitionBaseY(profile), away),
+      -0.4 * away,
+    ],
+    rotationX: rest.rotationX,
+    rotationY: MathUtils.lerp(rest.rotationY, edgeTurns, away),
+    rotationZ: rest.rotationZ * (1 - away),
+    scale: rest.scale * (1 - 0.1 * away),
+  };
 }
 
 function lerpColor(a: string, b: string, t: number): string {
@@ -347,37 +330,6 @@ function computeLighting(
     t
   );
   return { ambientIntensity, envColor, rimColor };
-}
-
-function getReducedMotionX(
-  activeIndex: number,
-  isCtaPhase: boolean,
-  profile: ViewportProfile
-): number {
-  if (profile === "mobile") {
-    return 0;
-  }
-  if (isCtaPhase) {
-    return profile === "desktop" ? 1.06 : 0.86;
-  }
-  return getChapterBaseX(activeIndex, profile);
-}
-
-function computeReducedMotionTransforms(
-  activeIndex: number,
-  isCtaPhase: boolean,
-  profile: ViewportProfile
-) {
-  const baseScale = getBaseScale(profile);
-  const baseY = profile === "mobile" ? -0.22 : getBaseY(profile);
-  const x = getReducedMotionX(activeIndex, isCtaPhase, profile);
-  return {
-    position: [x, baseY, 0] as [number, number, number],
-    rotationX: 0.04,
-    rotationY: activeIndex === 1 ? -0.06 : 0.06,
-    rotationZ: 0,
-    scale: baseScale,
-  };
 }
 
 function SceneLights({
@@ -414,12 +366,22 @@ function SceneLights({
   );
 }
 
+/** Mounts only once every model, texture and the HDR above it has loaded */
+function SceneReady({ onReady }: { onReady: () => void }) {
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
+}
+
 function SceneContent({
   progress,
   reducedMotion,
+  onReady,
 }: {
   progress: number;
   reducedMotion: boolean;
+  onReady: () => void;
 }) {
   const size = useThree((state) => state.size);
   let profile: ViewportProfile = "desktop";
@@ -429,80 +391,22 @@ function SceneContent({
     profile = "tablet";
   }
 
-  const { activeIndex, chapterProgress, transitionProgress } = useMemo(
-    () => computeSceneState(progress),
-    [progress]
-  );
-
+  const { activeIndex, transitionProgress } = computeSceneState(progress);
   const isCtaPhase = progress >= SCROLL_SECTIONS.cta[0];
   const isTransitioning =
     !isCtaPhase && transitionProgress > 0 && transitionProgress < 1;
   const nextIndex = Math.min(activeIndex + 1, chapters.length - 1);
-  const currentChapter = chapters[activeIndex];
-  const nextChapter = chapters[nextIndex];
-
-  // Intro fade in: Charizard is hidden in the initial OFFTIME branded intro (progress < 0.05)
-  // and fades in smoothly as the user scrolls into Chapter 1 (0.05 -> 0.14)
-  const introFade = progress < 0.05 ? 0 : Math.min(1, (progress - 0.05) / 0.08);
-  const introProgress = Math.min(1, progress / SCROLL_SECTIONS.charizard[0]);
 
   const { envColor, ambientIntensity, rimColor } = useMemo(
     () =>
       computeLighting(
-        currentChapter,
-        nextChapter,
+        chapters[activeIndex],
+        chapters[nextIndex],
         isTransitioning,
         transitionProgress
       ),
-    [currentChapter, nextChapter, isTransitioning, transitionProgress]
+    [activeIndex, nextIndex, isTransitioning, transitionProgress]
   );
-
-  const transforms = useMemo(() => {
-    if (reducedMotion) {
-      return computeReducedMotionTransforms(activeIndex, isCtaPhase, profile);
-    }
-    return computeSlabTransforms(
-      activeIndex,
-      chapterProgress,
-      transitionProgress,
-      isTransitioning,
-      isCtaPhase,
-      introProgress,
-      profile
-    );
-  }, [
-    activeIndex,
-    chapterProgress,
-    transitionProgress,
-    isTransitioning,
-    isCtaPhase,
-    introProgress,
-    profile,
-    reducedMotion,
-  ]);
-
-  const swapThreshold = activeIndex === 1 ? 0.38 : 0.5;
-  const displayChapter =
-    isTransitioning && transitionProgress >= swapThreshold
-      ? nextChapter
-      : currentChapter;
-
-  let slabOpacity = 1.0;
-  if (activeIndex === 0 && !isTransitioning) {
-    slabOpacity = introFade;
-  } else if (activeIndex === 1 && isTransitioning) {
-    if (transitionProgress < swapThreshold) {
-      slabOpacity = Math.max(0, 1 - (transitionProgress - 0.22) / 0.15);
-    } else {
-      slabOpacity = Math.max(
-        0,
-        Math.min(1, (transitionProgress - 0.44) / 0.18)
-      );
-    }
-  } else if (profile === "mobile" && isCtaPhase) {
-    slabOpacity = 0.45;
-  }
-  const isVisible = slabOpacity > 0.01;
 
   return (
     <>
@@ -512,23 +416,32 @@ function SceneContent({
         rimColor={rimColor}
       />
 
+      {/* All cards stay mounted so nothing loads or compiles mid-scroll */}
       <Suspense fallback={null}>
-        {isVisible ? (
-          <CollectibleSlab
-            disableFloat={reducedMotion}
-            opacity={slabOpacity}
-            position={transforms.position}
-            rotationX={transforms.rotationX}
-            rotationY={transforms.rotationY}
-            rotationZ={transforms.rotationZ}
-            scale={transforms.scale}
-            textures={displayChapter.textures}
-            url={displayChapter.model}
-            visible={isVisible}
-          />
-        ) : null}
+        {chapters.map((chapter, index) => {
+          const pose = computeSlabPose(index, progress, profile, reducedMotion);
+          return (
+            <CollectibleSlab
+              disableFloat={reducedMotion}
+              key={chapter.id}
+              opacity={pose.opacity}
+              position={pose.position}
+              rotationX={pose.rotationX}
+              rotationY={pose.rotationY}
+              rotationZ={pose.rotationZ}
+              scale={pose.scale}
+              textures={chapter.textures}
+              url={chapter.model}
+            />
+          );
+        })}
 
-        <Environment environmentIntensity={0.22} preset="city" />
+        <Environment
+          environmentIntensity={0.22}
+          files="/hdri/potsdamer_platz_1k.hdr"
+        />
+        <Preload all />
+        <SceneReady onReady={onReady} />
       </Suspense>
     </>
   );
@@ -537,7 +450,7 @@ function SceneContent({
 export function SellCardsCanvas({
   progress,
   reducedMotion,
-  onCreated,
+  onReady,
 }: SellCardsCanvasProps) {
   return (
     <Canvas
@@ -552,10 +465,18 @@ export function SellCardsCanvas({
         toneMapping: ACESFilmicToneMapping,
         toneMappingExposure: 1.15,
       }}
-      onCreated={onCreated}
       style={{ pointerEvents: "none" }}
     >
-      <SceneContent progress={progress} reducedMotion={reducedMotion} />
+      <SceneContent
+        onReady={onReady}
+        progress={progress}
+        reducedMotion={reducedMotion}
+      />
     </Canvas>
   );
+}
+
+for (const chapter of chapters) {
+  useGLTF.preload(chapter.model);
+  useTexture.preload(Object.values(chapter.textures));
 }

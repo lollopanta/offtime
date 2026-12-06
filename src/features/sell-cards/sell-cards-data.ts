@@ -60,7 +60,7 @@ export const chapters: Chapter[] = [
     textures: {
       backCard: "/models/charizard_back.jpeg",
       backLabel: "/models/psa_label_back.jpg",
-      frontCard: "/models/gengar_front.png",
+      frontCard: "/models/gengar_front.webp",
       frontLabel: "/models/psa_gengar_label_front.jpg",
     },
     title: "Ogni collezione nasconde\nqualcosa di speciale.",
@@ -81,7 +81,7 @@ export const chapters: Chapter[] = [
     textures: {
       backCard: "/models/one_piece_back.jpg",
       backLabel: "/models/psa_label_back.jpg",
-      frontCard: "/models/luffy_front.jpg",
+      frontCard: "/models/luffy_front.webp",
       frontLabel: "/models/luffy_psalabel_front.jpg",
     },
     title: "È il momento\ndel prossimo capitolo.",

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Color } from "three";
 import { useSellScroll } from "./motion/use-sell-scroll";
 import { SellCardsCanvas } from "./scene/sell-cards-canvas";
@@ -9,6 +9,8 @@ import { FinalCtaSection } from "./sections/final-cta-section";
 import { IntroSection } from "./sections/intro-section";
 import { StoryBridge } from "./sections/story-bridge";
 import { chapters, SCROLL_SECTIONS } from "./sell-cards-data";
+
+const LOADER_TIMEOUT_MS = 12_000;
 
 /** Interpolate hex colors for CSS backgrounds */
 function lerpColorCSS(a: string, b: string, t: number): string {
@@ -65,11 +67,16 @@ export function SellCardsExperience() {
     scrollToProgress,
   } = useSellScroll(wrapperRef);
   const [canvasReady, setCanvasReady] = useState(false);
-  const [webglFailed] = useState(false);
 
-  const handleCanvasCreated = useCallback(() => {
+  const handleCanvasReady = useCallback(() => {
     setCanvasReady(true);
   }, []);
+
+  // Never trap the visitor behind the loader if an asset stalls or fails
+  useEffect(() => {
+    const timer = setTimeout(handleCanvasReady, LOADER_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [handleCanvasReady]);
 
   const bgColor = useMemo(() => computeBgColor(progress), [progress]);
 
@@ -93,7 +100,7 @@ export function SellCardsExperience() {
       }}
     >
       {/* Loading overlay */}
-      {!canvasReady && hasWebGL && !webglFailed ? (
+      {!canvasReady && hasWebGL ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface-0">
           <div className="flex flex-col items-center gap-4">
             <img
@@ -111,9 +118,9 @@ export function SellCardsExperience() {
       ) : null}
 
       {/* 3D Canvas — persistent, fixed position */}
-      {hasWebGL && !webglFailed ? (
+      {hasWebGL ? (
         <SellCardsCanvas
-          onCreated={handleCanvasCreated}
+          onReady={handleCanvasReady}
           progress={progress}
           reducedMotion={reducedMotion}
         />

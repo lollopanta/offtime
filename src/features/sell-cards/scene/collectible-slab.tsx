@@ -27,8 +27,10 @@ interface CollectibleSlabProps {
   scale?: number;
   textures: ChapterTextures;
   url: string;
-  visible?: boolean;
 }
+
+/** How fast the card catches up with its scroll pose (higher = snappier) */
+const FOLLOW_DAMPING = 9;
 
 function isMesh(obj: Object3D): obj is Mesh {
   return (obj as Mesh).isMesh === true;
@@ -104,7 +106,6 @@ export function CollectibleSlab({
   position = [0, 0, 0],
   scale = 0.015,
   opacity = 1,
-  visible = true,
   disableFloat = false,
 }: CollectibleSlabProps) {
   const { scene: originalScene } = useGLTF(url);
@@ -168,50 +169,56 @@ export function CollectibleSlab({
     }
   }, [materialMap, opacity]);
 
-  // Continuous organic hovering & breathing physics
-  useFrame((state) => {
-    if (!groupRef.current) {
+  // Damped follow + idle float. Snaps when a hidden card reappears, so it
+  // never flies in from a stale pose (e.g. after the cloud jump).
+  useFrame((state, delta) => {
+    const group = groupRef.current;
+    if (!group) {
       return;
     }
 
-    groupRef.current.scale.set(scale, scale, scale);
-
-    if (disableFloat) {
-      groupRef.current.position.set(position[0], position[1], position[2]);
-      groupRef.current.rotation.set(
-        rotationX,
-        rotationY * Math.PI * 2,
-        rotationZ
-      );
+    const isShown = opacity > 0.01;
+    const shouldSnap = isShown && !group.visible;
+    group.visible = isShown;
+    if (!isShown) {
       return;
     }
 
-    const t = state.clock.getElapsedTime();
-    // Multi-frequency smooth organic motion (floating in air)
-    const floatY = Math.sin(t * 1.5) * 0.022 + Math.cos(t * 0.7) * 0.008;
-    const floatX = Math.cos(t * 1.1) * 0.012;
-    const pitch = Math.sin(t * 1.3) * 0.024;
-    const roll = Math.cos(t * 1.5) * 0.02;
-    const yaw = Math.sin(t * 0.85) * 0.035;
+    let floatX = 0;
+    let floatY = 0;
+    let pitch = 0;
+    let roll = 0;
+    let yaw = 0;
+    if (!disableFloat) {
+      const t = state.clock.getElapsedTime();
+      floatY = Math.sin(t * 1.5) * 0.022 + Math.cos(t * 0.7) * 0.008;
+      floatX = Math.cos(t * 1.1) * 0.012;
+      pitch = Math.sin(t * 1.3) * 0.024;
+      roll = Math.cos(t * 1.5) * 0.02;
+      yaw = Math.sin(t * 0.85) * 0.035;
+    }
 
-    groupRef.current.position.set(
-      position[0] + floatX,
-      position[1] + floatY,
-      position[2]
+    const k =
+      shouldSnap || disableFloat ? 1 : 1 - Math.exp(-FOLLOW_DAMPING * delta);
+    const follow = (current: number, target: number) =>
+      current + (target - current) * k;
+
+    group.position.set(
+      follow(group.position.x, position[0] + floatX),
+      follow(group.position.y, position[1] + floatY),
+      follow(group.position.z, position[2])
     );
-    groupRef.current.rotation.set(
-      rotationX + pitch,
-      rotationY * Math.PI * 2 + yaw,
-      rotationZ + roll
+    group.rotation.set(
+      follow(group.rotation.x, rotationX + pitch),
+      follow(group.rotation.y, rotationY * Math.PI * 2 + yaw),
+      follow(group.rotation.z, rotationZ + roll)
     );
+    group.scale.setScalar(follow(group.scale.x, scale));
   });
 
-  if (!visible) {
-    return null;
-  }
-
   return (
-    <group position={position} ref={groupRef} scale={scale}>
+    // Starts hidden; useFrame owns the transform and snaps on first show
+    <group ref={groupRef} visible={false}>
       <primitive object={scene} />
     </group>
   );
